@@ -424,31 +424,30 @@ $stmt->bind_param("isssssssss", $_SESSION["userid"], $this->exam_title, $examDat
 	public function loadQuestions() {
 		if($this->exam_id) {
 			
-			$whereSql = '';
+			$whereSql = "answer.user_id = ".$_SESSION["userid"]." AND answer.exam_id = ".$this->exam_id;
 			if($this->question_id) {
-				$whereSql = "questions.id = '".$this->question_id."'";
-			} elseif($this->exam_id) {
-				$whereSql = "questions.exam_id = '".$this->exam_id."'";
+				$whereSql .= " AND answer.question_id = '".$this->question_id."'";
 			}
 			
 			$sqlQuery = "
-				SELECT questions.id as question_id, questions.question, questions.answer
-				FROM ".$this->questionTable." AS questions 
-				WHERE $whereSql ORDER BY questions.id ASC LIMIT 1";			
+				SELECT questions.id as question_id, questions.question, questions.answer, answer.id as answer_seq
+				FROM ".$this->questionAnswerTable." AS answer
+				INNER JOIN ".$this->questionTable." AS questions ON questions.id = answer.question_id
+				WHERE $whereSql ORDER BY answer.id ASC LIMIT 1";			
 			
 			$stmtQuestion = $this->conn->prepare("
 				SELECT * FROM ".$this->optionTable." 
 				WHERE question_id = ?");
 				
 			$sqlQueryPrev = $this->conn->prepare("
-				SELECT id
-				FROM ".$this->questionTable." 
-				WHERE id < ? AND exam_id = ? ORDER BY id DESC LIMIT 1");
+				SELECT question_id
+				FROM ".$this->questionAnswerTable." 
+				WHERE id < ? AND exam_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1");
 			
 			$sqlQueryNext = $this->conn->prepare("
-				SELECT id
-				FROM ".$this->questionTable." 
-				WHERE id > ? AND exam_id = ? ORDER BY id ASC LIMIT 1");
+				SELECT question_id
+				FROM ".$this->questionAnswerTable." 
+				WHERE id > ? AND exam_id = ? AND user_id = ? ORDER BY id ASC LIMIT 1");
 						
 			$stmt = $this->conn->prepare($sqlQuery);			
 			$stmt->execute();
@@ -472,34 +471,33 @@ $stmt->bind_param("isssssssss", $_SESSION["userid"], $this->exam_title, $examDat
 							<label><h4><input type="radio" name="option_1" class="answer_option" data-question_id="'.$questions["question_id"].'" data-id="'.$count.'"/>&nbsp;'.$options["title"].'</h4></label>
 						</div>
 					</div>';
-
+	
 					$count = $count + 1;
 				}				
 			
 			$output .= '</div>';
-				
 						
-			$sqlQueryPrev->bind_param("ii", $questions["question_id"], $this->exam_id);	
+			$sqlQueryPrev->bind_param("iii", $questions["answer_seq"], $this->exam_id, $_SESSION["userid"]);	
 			$sqlQueryPrev->execute();
 			$resultPrev = $sqlQueryPrev->get_result();
 			
 			$previousId = '';
 			$nextId = '';
 			while ($preQuestion = $resultPrev->fetch_assoc()) {
-				$previousId = $preQuestion['id'];
+				$previousId = $preQuestion['question_id'];
 			}	
 			
-			$sqlQueryNext->bind_param("ii", $questions["question_id"], $this->exam_id);	
+			$sqlQueryNext->bind_param("iii", $questions["answer_seq"], $this->exam_id, $_SESSION["userid"]);	
 			$sqlQueryNext->execute();
 			$resultNext = $sqlQueryNext->get_result();
 			
 			while ($nextQuestion = $resultNext->fetch_assoc()) {
-				$nextId = $nextQuestion['id'];
+				$nextId = $nextQuestion['question_id'];
 			}	
 			
 			$previousDisable = '';
 			$nextDisable = '';
-
+	
 			if($previousId == "") {
 				$previousDisable = 'disabled';
 			}
@@ -632,12 +630,12 @@ $stmt->bind_param("isssssssss", $_SESSION["userid"], $this->exam_title, $examDat
 	public function questionNavigation() {		
 		if($this->exam_id) {
 			$sqlQuery = "
-				SELECT id
-				FROM ".$this->questionTable."			
-				WHERE exam_id = ?"; 
+				SELECT question_id
+				FROM ".$this->questionAnswerTable."			
+				WHERE exam_id = ? AND user_id = ? ORDER BY id ASC"; 
 				
 			$stmt = $this->conn->prepare($sqlQuery);
-			$stmt->bind_param("i", $this->exam_id);	
+			$stmt->bind_param("ii", $this->exam_id, $_SESSION["userid"]);	
 			$stmt->execute();
 			$result = $stmt->get_result();			
 			$output = '
@@ -650,7 +648,7 @@ $stmt->bind_param("isssssssss", $_SESSION["userid"], $this->exam_title, $examDat
 			while ($question = $result->fetch_assoc()) { 	
 				$output .= '
 				<div class="col-md-2" style="margin-bottom:24px;">
-					<button type="button" class="btn btn-primary btn-lg question_navigation" data-question_id="'.$question["id"].'">'.$count.'</button>
+					<button type="button" class="btn btn-primary btn-lg question_navigation" data-question_id="'.$question["question_id"].'">'.$count.'</button>
 				</div>
 				';
 				$count++;
@@ -711,9 +709,16 @@ $stmt->bind_param("isssssssss", $_SESSION["userid"], $this->exam_title, $examDat
 					$stmtQuestion->bind_param("i", $this->exam_id);
 					$stmtQuestion->execute();
 					$result = $stmtQuestion->get_result();
-					$initialMarks = 0;
+	
+					$questionIds = array();
 					while ($question = $result->fetch_assoc()) {
-						$stmtAnswer->bind_param("iiii", $_SESSION["userid"], $this->exam_id, $question['id'], $initialMarks);
+						$questionIds[] = $question['id'];
+					}
+					shuffle($questionIds); 
+	
+					$initialMarks = 0;
+					foreach ($questionIds as $qid) {
+						$stmtAnswer->bind_param("iiii", $_SESSION["userid"], $this->exam_id, $qid, $initialMarks);
 						$stmtAnswer->execute();
 					}
 					return true;
